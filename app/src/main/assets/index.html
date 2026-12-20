@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0B0B12">
+<title>Family Phone</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<!-- Sign-in -->
+<section id="signin" class="screen hidden">
+  <div class="brand"><div class="logo">☎</div><h1>Family Phone</h1><p>Free Wi-Fi calling for your family</p></div>
+  <form id="signinForm" autocomplete="off">
+    <label>Your name<input id="siName" maxlength="30" placeholder="e.g. Mom" required></label>
+    <label>Your 10-digit number<input id="siNumber" inputmode="numeric" maxlength="10" placeholder="5551234567" required></label>
+    <p class="hint">This is a <b>virtual</b> number that only works inside this app. It cannot place or receive carrier calls.</p>
+    <p id="siError" class="error"></p>
+    <button class="primary" type="submit">Get started</button>
+  </form>
+</section>
+
+<!-- Main app -->
+<section id="app" class="screen hidden">
+  <header>
+    <div class="title"><span id="tabTitle">Keypad</span><span id="connDot" class="dot" title="Connection"></span></div>
+    <button id="menuBtn" class="icon" aria-label="Menu">⋮</button>
+  </header>
+
+  <main>
+    <div id="tab-keypad" class="tab">
+      <div id="dialDisplay" class="dial-display"><span id="dialNum"></span></div>
+      <div id="dialHint" class="dial-hint"></div>
+      <div class="keypad" id="keypad"></div>
+      <div class="dial-actions">
+        <span></span>
+        <button id="callBtn" class="callbtn" aria-label="Call">✆</button>
+        <button id="delBtn" class="del" aria-label="Delete">⌫</button>
+      </div>
+    </div>
+
+    <div id="tab-recents" class="tab hidden">
+      <div class="chips" id="recentFilter">
+        <button data-f="all" class="chip on">All</button>
+        <button data-f="missed" class="chip">Missed</button>
+        <button data-f="voicemail" class="chip">Voicemail <b id="vmBadge" class="badge hidden"></b></button>
+      </div>
+      <div id="recentList" class="list"></div>
+    </div>
+
+    <div id="tab-contacts" class="tab hidden">
+      <div class="chips" id="contactMode">
+        <button data-m="mine" class="chip on">My contacts</button>
+        <button data-m="discover" class="chip">Discover</button>
+      </div>
+      <div class="searchrow"><input id="contactSearch" type="search" placeholder="Search name or 10-digit number"></div>
+      <div id="contactList" class="list"></div>
+      <button id="addContactBtn" class="fab" aria-label="Add contact">＋</button>
+    </div>
+
+    <div id="tab-chat" class="tab hidden">
+      <div id="chatList" class="list"></div>
+    </div>
+  </main>
+
+  <nav id="tabs">
+    <button data-tab="keypad" class="on"><i>⌗</i><span>Keypad</span></button>
+    <button data-tab="recents"><i>⏱</i><span>Recents</span><b id="recBadge" class="badge hidden"></b></button>
+    <button data-tab="contacts"><i>👤</i><span>Contacts</span></button>
+    <button data-tab="chat"><i>💬</i><span>Chat</span><b id="chatBadge" class="badge hidden"></b></button>
+  </nav>
+</section>
+
+<!-- Chat thread (full screen) -->
+<section id="thread" class="screen hidden">
+  <header>
+    <button id="threadBack" class="icon" aria-label="Back">‹</button>
+    <div class="title"><span id="threadName"></span><span id="threadDot" class="dot"></span></div>
+    <button id="threadCall" class="icon" aria-label="Call">✆</button>
+  </header>
+  <div id="msgs" class="msgs"></div>
+  <form id="composer" class="composer">
+    <button type="button" id="attachBtn" class="icon" aria-label="Send file">📎</button>
+    <input id="msgInput" placeholder="Message" autocomplete="off">
+    <button class="send" type="submit" aria-label="Send">➤</button>
+  </form>
+  <input type="file" id="filePick" class="hidden">
+</section>
+
+<!-- Web in-call overlay (only used when running in a plain browser; the Android app shows its native call screen) -->
+<section id="webcall" class="screen hidden">
+  <div class="brand"><div class="logo">☎</div><h1 id="wcName"></h1><p id="wcStatus"></p></div>
+  <div class="row">
+    <button id="wcDecline" class="round red">✕</button>
+    <button id="wcAnswer" class="round green">✆</button>
+  </div>
+</section>
+
+<!-- Overflow menu + sheets -->
+<div id="menu" class="menu hidden">
+  <button data-act="voicemail">Voicemail</button>
+  <button data-act="greeting">Greeting &amp; answering machine</button>
+  <button data-act="phone">Default phone app &amp; background</button>
+  <button data-act="settings">Settings</button>
+  <button data-act="about">About / sign out</button>
+</div>
+
+<div id="sheet" class="sheet hidden"><div class="sheet-body">
+  <div class="sheet-head"><h2 id="sheetTitle"></h2><button id="sheetClose" class="icon">✕</button></div>
+  <div id="sheetContent"></div>
+</div></div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="vendor/firebase-app-compat.js"></script>
+<script src="vendor/firebase-auth-compat.js"></script>
+<script src="vendor/firebase-database-compat.js"></script>
+<script src="js/db.js"></script>
+<script src="js/core.js"></script>
+<script src="js/rtc.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

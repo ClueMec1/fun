@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Family Phone</string>
+    <string name="listener_title">Family Phone is listening</string>
+    <string name="listener_text">Ready for incoming Wi-Fi calls and messages</string>
+    <string name="channel_listener">Background listener</string>
+    <string name="channel_incoming">Incoming calls</string>
+    <string name="channel_ongoing">Ongoing calls</string>
+    <string name="channel_messages">Messages and voicemail</string>
+</resources>
