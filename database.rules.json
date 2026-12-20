@@ -1,0 +1,54 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+
+    "users": {
+      ".read": "auth != null",
+      ".indexOn": ["nameLower"],
+      "$number": {
+        ".validate": "$number.matches(/^[0-9]{10}$/) && newData.hasChildren(['uid', 'name', 'nameLower', 'online', 'lastSeen'])",
+        ".write": "auth != null && ((!newData.exists() && data.child('uid').val() === auth.uid) || (newData.child('uid').val() === auth.uid && (!data.exists() || data.child('uid').val() === auth.uid || data.child('lastSeen').val() < now - 2592000000)))",
+        "uid":       { ".validate": "newData.isString()" },
+        "name":      { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 30" },
+        "nameLower": { ".validate": "newData.isString() && newData.val().length <= 30" },
+        "online":    { ".validate": "newData.isBoolean()" },
+        "lastSeen":  { ".validate": "newData.val() === now" },
+        "$other":    { ".validate": false }
+      }
+    },
+
+    "mailbox": {
+      "$to": {
+        ".read": "auth != null && root.child('users').child($to).child('uid').val() === auth.uid",
+        "$id": {
+          ".write": "auth != null && ((!data.exists() && newData.exists() && root.child('users').child($to).exists() && root.child('users').child(newData.child('from').val()).child('uid').val() === auth.uid) || (data.exists() && !newData.exists() && root.child('users').child($to).child('uid').val() === auth.uid))",
+          ".validate": "newData.hasChildren(['from', 'fromName', 'ts', 'body'])",
+          "from":     { ".validate": "newData.isString() && newData.val().matches(/^[0-9]{10}$/)" },
+          "fromName": { ".validate": "newData.isString() && newData.val().length <= 30" },
+          "ts":       { ".validate": "newData.val() === now" },
+          "body":     { ".validate": "newData.isString() && newData.val().length <= 2000" },
+          "$other":   { ".validate": false }
+        }
+      }
+    },
+
+    "signals": {
+      "$to": {
+        ".read": "auth != null && root.child('users').child($to).child('uid').val() === auth.uid",
+        "$id": {
+          ".write": "auth != null && ((!data.exists() && newData.exists() && root.child('users').child($to).exists() && root.child('users').child(newData.child('from').val()).child('uid').val() === auth.uid) || (data.exists() && !newData.exists() && root.child('users').child($to).child('uid').val() === auth.uid))",
+          ".validate": "newData.hasChildren(['from', 'fromName', 'ts', 'kind', 'callId'])",
+          "from":     { ".validate": "newData.isString() && newData.val().matches(/^[0-9]{10}$/)" },
+          "fromName": { ".validate": "newData.isString() && newData.val().length <= 30" },
+          "ts":       { ".validate": "newData.val() === now" },
+          "kind":     { ".validate": "newData.isString() && newData.val().matches(/^(offer|answer|ice|bye)$/)" },
+          "callId":   { ".validate": "newData.isString() && newData.val().length <= 64" },
+          "purpose":  { ".validate": "newData.isString() && newData.val().matches(/^(call|file)$/)" },
+          "data":     { ".validate": "newData.isString() && newData.val().length <= 12000" },
+          "$other":   { ".validate": false }
+        }
+      }
+    }
+  }
+}

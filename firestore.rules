@@ -1,0 +1,12 @@
+rules_version = '2';
+
+// Family Phone does not use Firestore at all (the Realtime Database carries the number
+// directory, presence, the ephemeral mailbox and WebRTC signaling; files go peer-to-peer).
+// Lock Firestore completely so nobody can use the project's open Firestore as free storage.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
