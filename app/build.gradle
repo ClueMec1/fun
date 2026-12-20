@@ -3,6 +3,11 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
+// Optional stable signing key. If keystore/family-debug.keystore is in the repo every
+// CI build is signed identically, so a new APK installs over the old one. If it is
+// missing, Android's default debug key is used and the build still succeeds.
+def familyKeystore = file('../keystore/family-debug.keystore')
+
 android {
     namespace 'com.familyphone.dialer'
     compileSdk 34
@@ -15,20 +20,19 @@ android {
         versionName '1.0'
     }
 
-    // A committed debug key means every CI build is signed identically,
-    // so a new APK installs over the previous one without uninstalling.
     signingConfigs {
-        debug {
-            storeFile file('../keystore/family-debug.keystore')
-            storePassword 'android'
-            keyAlias 'familydebug'
-            keyPassword 'android'
+        if (familyKeystore.exists()) {
+            debug {
+                storeFile familyKeystore
+                storePassword 'android'
+                keyAlias 'familydebug'
+                keyPassword 'android'
+            }
         }
     }
 
     buildTypes {
         debug {
-            signingConfig signingConfigs.debug
             minifyEnabled false
         }
         release {
