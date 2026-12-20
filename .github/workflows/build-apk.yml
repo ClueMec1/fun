@@ -16,7 +16,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
 
     steps:
       - name: Checkout
@@ -28,24 +28,40 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # setup-android installs the SDK command-line tools and accepts licenses.
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
 
+      # Belt and braces: accept every SDK license non-interactively.
       - name: Accept Android SDK licenses
         run: yes | sdkmanager --licenses > /dev/null || true
 
+      # No Gradle wrapper is committed (it needs a binary jar), so use a
+      # pinned Gradle installed by the official action instead.
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
-      - name: Show Kotlin stdlib resolution (duplicate-class check)
-        run: gradle --no-daemon :app:dependencies --configuration debugRuntimeClasspath | grep -i "kotlin-stdlib" || true
-
+      # Retries only when the failure looks like a network / repository problem
+      # (for example Maven Central answering 429). Real compile errors fail at once.
       - name: Build debug APK
-        run: gradle --no-daemon assembleDebug --stacktrace
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            if gradle --no-daemon assembleDebug --stacktrace 2>&1 | tee build.log; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ] && grep -qE "status code 429|status code 5[0-9][0-9]|Could not GET|Could not HEAD|Could not resolve|Connection reset|timed out|Read timed out" build.log; then
+              echo "::warning::Network problem downloading dependencies; retrying (attempt $attempt of 3) in 60s"
+              sleep 60
+            else
+              exit 1
+            fi
+          done
+          exit 1
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
