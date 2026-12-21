@@ -99,6 +99,21 @@ object WebHost {
                 }
             }
 
+            // navigator.geolocation (location sharing in chat)
+            override fun onGeolocationPermissionsShowPrompt(origin: String, callback: android.webkit.GeolocationPermissions.Callback) {
+                val ok = androidx.core.content.ContextCompat.checkSelfPermission(
+                    appCtx, android.Manifest.permission.ACCESS_FINE_LOCATION) ==
+                        android.content.pm.PackageManager.PERMISSION_GRANTED ||
+                        androidx.core.content.ContextCompat.checkSelfPermission(
+                            appCtx, android.Manifest.permission.ACCESS_COARSE_LOCATION) ==
+                        android.content.pm.PackageManager.PERMISSION_GRANTED
+                if (origin.contains(HOST) && ok) callback.invoke(origin, true, false)
+                else {
+                    callback.invoke(origin, false, false)
+                    activity?.askLocationPermission()
+                }
+            }
+
             override fun onShowFileChooser(
                 view: WebView, cb: ValueCallback<Array<Uri>>, params: FileChooserParams
             ): Boolean {

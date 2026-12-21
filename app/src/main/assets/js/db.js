@@ -42,6 +42,7 @@ const DB = (() => {
     open,
     get: (s, k) => run(s, 'readonly', o => o.get(k)),
     put: (s, v, k) => run(s, 'readwrite', o => o.put(v, k)),
+    putMany: (s, arr) => run(s, 'readwrite', o => { arr.forEach(v => o.put(v)); }),
     del: (s, k) => run(s, 'readwrite', o => o.delete(k)),
     all: s => run(s, 'readonly', o => o.getAll()),
     byPeer: peer => run('messages', 'readonly', o => o.index('peer').getAll(peer)),

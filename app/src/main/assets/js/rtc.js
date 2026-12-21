@@ -3,7 +3,8 @@
    Everything media-related stays peer to peer. Firebase only carries signaling. */
 
 const Settings = {
-  v: { ringSeconds: 25, machine: true, recordVm: true, vmMaxSeconds: 90, turnUrl: '', turnUser: '', turnCred: '' },
+  v: { ringSeconds: 25, machine: true, recordVm: true, vmMaxSeconds: 90, turnUrl: '', turnUser: '', turnCred: '',
+        giphyKey: '', autoSaveMedia: true, autoVoice: true, autoSync: true, lastSync: 0, policyAccepted: false },
   async load() { Object.assign(this.v, await DB.kvGet('settings', {})); },
   async save() { await DB.kvSet('settings', this.v); },
 };
@@ -351,119 +352,133 @@ const Recents = {
   },
 };
 
-/* ------------------------------------------------------------------ P2P files (DataChannel only) */
+/* ------------------------------------------------------------------ P2P media/files (DataChannel only)
+   Chat attachments are announced through the ephemeral mailbox (name, size, tiny blurred preview).
+   The bytes only move when the receiver taps Download: the receiver sends a `fetch` signal, the
+   sender's phone opens a WebRTC DataChannel and streams the file in chunks. Never Firebase Storage. */
 const Files = {
   MAX: 100 * 1024 * 1024,
   CHUNK: 16 * 1024,
-  sessions: {},
+  sessions: {},   // keyed by the logical message id (mid), same on both phones
 
-  mk(peer, id) {
-    const pc = new RTCPeerConnection(iceConfig());
-    const s = { id, peer, pc, iceQueue: [], remoteSet: false };
-    this.sessions[id] = s;
-    pc.onicecandidate = e => { if (e.candidate) Core.signal(peer, { kind: 'ice', purpose: 'file', callId: id, data: JSON.stringify(e.candidate) }).catch(() => {}); };
-    pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed') this.fail(s, 'Connection failed'); };
-    return s;
+  ensurePc(s) {
+    if (s.pc) return s.pc;
+    const pc = s.pc = new RTCPeerConnection(iceConfig());
+    pc.onicecandidate = e => { if (e.candidate) Core.signal(s.peer, { kind: 'ice', purpose: 'file', callId: s.id, data: JSON.stringify(e.candidate) }).catch(() => {}); };
+    pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed') this.fail(s, 'Connection failed. Both phones need to be online.'); };
+    return pc;
   },
 
-  close(s) { clearTimeout(s.timer); try { s.dc && s.dc.close(); } catch (e) {} try { s.pc.close(); } catch (e) {} delete this.sessions[s.id]; },
+  close(s) {
+    clearTimeout(s.timer);
+    try { s.dc && s.dc.close(); } catch (e) {}
+    try { s.pc && s.pc.close(); } catch (e) {}
+    if (this.sessions[s.id] === s) delete this.sessions[s.id];
+  },
 
   async fail(s, why) {
     if (s.done) return;
     s.done = true;
-    if (s.msgId) { const m = await DB.get('messages', s.msgId); if (m) { m.status = 'failed'; m.error = why; await DB.put('messages', m); Bus.emit('messages', s.peer); } }
-    App.toast(why);
+    if (s.role === 'recv' && s.rowId) {
+      const r = await DB.get('messages', s.rowId);
+      if (r && r.status === 'downloading') { r.status = 'remote'; r.progress = 0; await DB.put('messages', r); Bus.emit('messages', s.peer); }
+    }
+    if (why) App.toast(why);
     this.close(s);
   },
 
-  /** Send a File/Blob to `peer`. Both devices must be online. */
-  async send(peer, file) {
-    if (file.size > this.MAX) throw new Error('File too large (limit 100 MB)');
-    const u = await Core.lookup(peer);
-    if (!u || !u.online) throw new Error('They are offline. Files only transfer while both phones are online.');
-
-    const id = uid();
-    const msg = { id, peer, dir: 'out', ts: Date.now(), kind: 'file', file: { name: file.name, size: file.size, mime: file.type }, blob: file, status: 'sending', progress: 0 };
-    await DB.put('messages', msg); Bus.emit('messages', peer);
-
-    const s = this.mk(peer, id); s.msgId = id;
-    const dc = s.dc = s.pc.createDataChannel('file', { ordered: true });
-    dc.binaryType = 'arraybuffer';
-    dc.bufferedAmountLowThreshold = 256 * 1024;
-    dc.onopen = async () => {
-      try {
-        dc.send(JSON.stringify({ t: 'meta', name: file.name, size: file.size, mime: file.type }));
-        let off = 0, last = 0;
-        while (off < file.size) {
-          if (dc.bufferedAmount > 1024 * 1024) await new Promise(r => dc.addEventListener('bufferedamountlow', r, { once: true }));
-          const buf = await file.slice(off, off + this.CHUNK).arrayBuffer();
-          dc.send(buf); off += buf.byteLength;
-          const now = Date.now();
-          if (now - last > 300) { last = now; Bus.emit('progress', id, off / file.size); }
-        }
-        dc.send(JSON.stringify({ t: 'done' }));
-      } catch (e) { this.fail(s, 'Transfer interrupted'); }
-    };
-    dc.onmessage = async e => {
-      if (typeof e.data !== 'string') return;
-      const m = JSON.parse(e.data);
-      if (m.t === 'ack') {
-        s.done = true;
-        const row = await DB.get('messages', id); row.status = 'sent'; row.progress = 1; await DB.put('messages', row);
-        Bus.emit('messages', peer); this.close(s);
-      } else if (m.t === 'reject') this.fail(s, m.why || 'They did not accept the file');
-    };
-    s.timer = setTimeout(() => { if (!s.done) this.fail(s, 'No response from ' + (u.name || peer)); }, 120000);
-    await s.pc.setLocalDescription(await s.pc.createOffer());
-    await Core.signal(peer, { kind: 'offer', purpose: 'file', callId: id, data: JSON.stringify(s.pc.localDescription) });
+  /** RECEIVER: the user tapped Download. Ask the sender's phone to open a P2P channel. */
+  async fetch(row) {
+    if (row.status === 'downloading' || this.sessions[row.mid]) return;
+    const u = await Core.lookup(row.peer);
+    if (!u || !u.online) throw new Error(((u && u.name) || 'They') + ' is offline. Try again when they are online.');
+    row.status = 'downloading'; row.progress = 0;
+    await DB.put('messages', row); Bus.emit('messages', row.peer);
+    const s = this.sessions[row.mid] = { id: row.mid, peer: row.peer, role: 'recv', rowId: row.id, chunks: [], got: 0, iceQueue: [] };
+    s.timer = setTimeout(() => this.fail(s, 'No response from ' + (u.name || 'the sender')), 45000);
+    try { await Core.signal(row.peer, { kind: 'fetch', purpose: 'file', callId: row.mid, data: '' }); }
+    catch (e) { this.fail(s, 'Could not reach the sender'); }
   },
 
-  /** Incoming offer for a file transfer. Only saved contacts may send files. */
-  async onOffer(sig) {
-    if (!App.contacts[sig.from]) {
-      Core.signal(sig.from, { kind: 'bye', purpose: 'file', callId: sig.callId, data: 'not-contact' }).catch(() => {});
+  /** SENDER: the other phone asked for a file we announced. */
+  async onFetch(sig) {
+    const row = await DB.get('messages', sig.callId);
+    if (!row || row.peer !== sig.from || row.dir !== 'out' || !row.blob) {
+      Core.signal(sig.from, { kind: 'bye', purpose: 'file', callId: sig.callId, data: 'gone' }).catch(() => {});
       return;
     }
-    const s = this.mk(sig.from, sig.callId);
-    s.chunks = []; s.got = 0;
-    s.timer = setTimeout(() => this.fail(s, 'Incoming transfer timed out'), 10 * 60000);
-    s.pc.ondatachannel = ev => {
+    const old = this.sessions[row.id]; if (old) this.close(old);
+    const s = this.sessions[row.id] = { id: row.id, peer: row.peer, role: 'send', iceQueue: [] };
+    s.timer = setTimeout(() => this.fail(s, ''), 5 * 60000);
+    const pc = this.ensurePc(s);
+    const dc = s.dc = pc.createDataChannel('file', { ordered: true });
+    dc.binaryType = 'arraybuffer';
+    dc.bufferedAmountLowThreshold = 256 * 1024;
+    const blob = row.blob;
+    dc.onopen = async () => {
+      try {
+        dc.send(JSON.stringify({ t: 'meta', name: row.file.name, size: blob.size, mime: row.file.mime }));
+        let off = 0;
+        while (off < blob.size) {
+          if (dc.bufferedAmount > 1024 * 1024) await new Promise(r => dc.addEventListener('bufferedamountlow', r, { once: true }));
+          const buf = await blob.slice(off, off + this.CHUNK).arrayBuffer();
+          dc.send(buf); off += buf.byteLength;
+        }
+        dc.send(JSON.stringify({ t: 'done' }));
+      } catch (e) { this.fail(s, ''); }
+    };
+    dc.onmessage = e => { if (typeof e.data === 'string' && JSON.parse(e.data).t === 'ack') { s.done = true; this.close(s); } };
+    await pc.setLocalDescription(await pc.createOffer());
+    await Core.signal(row.peer, { kind: 'offer', purpose: 'file', callId: row.id, data: JSON.stringify(pc.localDescription) });
+  },
+
+  /** RECEIVER: the sender's offer arrives; only accepted if WE asked for this file. */
+  async onOffer(sig) {
+    const s = this.sessions[sig.callId];
+    if (!s || s.role !== 'recv' || s.peer !== sig.from) {
+      Core.signal(sig.from, { kind: 'bye', purpose: 'file', callId: sig.callId, data: 'unexpected' }).catch(() => {});
+      return;
+    }
+    clearTimeout(s.timer);
+    s.timer = setTimeout(() => this.fail(s, 'Download timed out'), 10 * 60000);
+    const pc = this.ensurePc(s);
+    pc.ondatachannel = ev => {
       const dc = s.dc = ev.channel; dc.binaryType = 'arraybuffer';
       dc.onmessage = async e => {
         if (typeof e.data === 'string') {
           const m = JSON.parse(e.data);
-          if (m.t === 'meta') {
-            if (m.size > this.MAX) { dc.send(JSON.stringify({ t: 'reject', why: 'File too large' })); return this.close(s); }
-            s.meta = m; s.msgId = 'in-' + s.id;
-            await DB.put('messages', { id: s.msgId, peer: s.peer, dir: 'in', ts: Date.now(), kind: 'file', file: { name: m.name, size: m.size, mime: m.mime }, status: 'receiving', progress: 0 });
-            Bus.emit('messages', s.peer);
-          } else if (m.t === 'done') {
-            const blob = new Blob(s.chunks, { type: (s.meta && s.meta.mime) || 'application/octet-stream' });
-            const row = await DB.get('messages', s.msgId);
-            row.blob = blob; row.status = 'done'; row.progress = 1; await DB.put('messages', row);
-            dc.send(JSON.stringify({ t: 'ack' }));
-            s.done = true;
-            Native.call('notify', App.nameOf(s.peer), 'Sent you a file: ' + s.meta.name);
-            Bus.emit('messages', s.peer);
-            setTimeout(() => this.close(s), 1500);
-          }
+          if (m.t === 'meta' && m.size > this.MAX) return this.fail(s, 'File too large');
+          if (m.t === 'done') await this.finishRecv(s, dc);
         } else {
           s.chunks.push(e.data); s.got += e.data.byteLength;
           const now = Date.now();
-          if (!s.last || now - s.last > 300) { s.last = now; Bus.emit('progress', s.msgId, s.got / (s.meta ? s.meta.size : 1)); }
+          if (!s.last || now - s.last > 250) { s.last = now; const r = s.size || 1; Bus.emit('progress', s.rowId, s.got / r); }
         }
       };
     };
-    await s.pc.setRemoteDescription(JSON.parse(sig.data));
+    await pc.setRemoteDescription(JSON.parse(sig.data));
     s.remoteSet = true;
-    for (const c of s.iceQueue) { try { await s.pc.addIceCandidate(c); } catch (e) {} }
+    for (const c of s.iceQueue) { try { await pc.addIceCandidate(c); } catch (e) {} }
     s.iceQueue = [];
-    await s.pc.setLocalDescription(await s.pc.createAnswer());
-    await Core.signal(sig.from, { kind: 'answer', purpose: 'file', callId: sig.callId, data: JSON.stringify(s.pc.localDescription) });
+    await pc.setLocalDescription(await pc.createAnswer());
+    await Core.signal(sig.from, { kind: 'answer', purpose: 'file', callId: sig.callId, data: JSON.stringify(pc.localDescription) });
+  },
+
+  async finishRecv(s, dc) {
+    const row = await DB.get('messages', s.rowId);
+    if (!row) return this.fail(s, '');
+    row.blob = new Blob(s.chunks, { type: row.file.mime || 'application/octet-stream' });
+    row.status = 'done'; row.progress = 1;
+    await DB.put('messages', row);
+    try { dc.send(JSON.stringify({ t: 'ack' })); } catch (e) {}
+    s.done = true;
+    Bus.emit('messages', s.peer);
+    Bus.emit('media-downloaded', row);
+    setTimeout(() => this.close(s), 1500);
   },
 
   async onAnswer(sig) {
-    const s = this.sessions[sig.callId]; if (!s) return;
+    const s = this.sessions[sig.callId]; if (!s || s.role !== 'send' || !s.pc) return;
     await s.pc.setRemoteDescription(JSON.parse(sig.data));
     s.remoteSet = true;
     for (const c of s.iceQueue) { try { await s.pc.addIceCandidate(c); } catch (e) {} }
@@ -473,12 +488,13 @@ const Files = {
   async onIce(sig) {
     const s = this.sessions[sig.callId]; if (!s) return;
     const c = JSON.parse(sig.data);
-    if (s.remoteSet) { try { await s.pc.addIceCandidate(c); } catch (e) {} } else s.iceQueue.push(c);
+    if (s.remoteSet && s.pc) { try { await s.pc.addIceCandidate(c); } catch (e) {} } else s.iceQueue.push(c);
   },
 
   onBye(sig) {
     const s = this.sessions[sig.callId]; if (!s) return;
-    this.fail(s, sig.data === 'not-contact' ? 'They must add you as a contact before you can send files' : 'Transfer cancelled');
+    const why = sig.data === 'gone' ? 'The sender no longer has this file' : '';
+    this.fail(s, why);
   },
 };
 
@@ -486,6 +502,7 @@ const Files = {
 Bus.on('signal', s => {
   const file = s.purpose === 'file' || Files.sessions[s.callId];
   switch (s.kind) {
+    case 'fetch': return Files.onFetch(s);
     case 'offer': return file ? Files.onOffer(s) : Calls.onOffer(s);
     case 'answer': return file ? Files.onAnswer(s) : Calls.onAnswer(s);
     case 'ice': return file ? Files.onIce(s) : Calls.onIce(s);

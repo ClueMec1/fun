@@ -1,0 +1,100 @@
+[
+  {
+    "h": "What Family Phone is",
+    "p": [
+      "A free calling and chat app for family phones and tablets, including devices with no SIM card. Calls, voice messages, photos and files go directly from one device to the other over Wi-Fi or mobile data (WebRTC). A small free Firebase project is used only as a switchboard so devices can find each other."
+    ]
+  },
+  {
+    "h": "Not for emergencies",
+    "sos": "Family Phone cannot call 911 or any emergency service on a device without a SIM. It also cannot call normal phone numbers on such a device. In an emergency use a phone with a SIM or another way to reach emergency services."
+  },
+  {
+    "h": "Your number is made up",
+    "p": [
+      "When you sign in you choose a 10-digit number. It only works inside Family Phone. It is not a real phone number and cannot place or receive carrier calls.",
+      "Please do not choose your real phone number. Anyone who dials that number from Family Phone will reach this app (and only while it is online), and the real phone on that number will not ring from the app. Choose a number you have never used. The Random button picks one that is free."
+    ]
+  },
+  {
+    "h": "If a real number and a Family Phone number are the same",
+    "p": [
+      "When you dial 10 digits, the app first looks them up in the Family Phone directory. If someone has claimed that number here, the call goes to that person through the app, even if the same digits are also a real phone number. Only if nobody has claimed it, and your device has a SIM, is the call placed through the carrier.",
+      "So if you keep reaching someone you did not expect when you call a number, that person has claimed that exact number in Family Phone. Ask the person you wanted for their Family Phone number, or have them avoid using their real number here. The dial pad shows 'Family Phone: name' when a number you type belongs to someone."
+    ]
+  },
+  {
+    "h": "First come, first served",
+    "p": [
+      "The first person to claim a number keeps it. A newer person who tries the same number gets an error and must pick another. A number that has been offline for 30 days can be claimed by someone else. 'Release number' in Account frees it immediately."
+    ]
+  },
+  {
+    "h": "What is stored where",
+    "ul": [
+      "On your device only: contacts, call history, chats, photos, videos, files and voice messages you downloaded or sent, your greeting, voicemail, and your settings.",
+      "In Firebase: your display name, your number, whether you are online and when you were last seen. This directory can be seen and searched by every signed-in Family Phone user.",
+      "In Firebase, briefly: a message waiting for you while you are offline (text, or the details of a photo or file with a tiny blurred preview), and the signaling needed to set up a call or file transfer. The receiving app deletes each item right after it saves it on the device.",
+      "Never in Firebase: photos, videos, files, voice messages, voicemail, or call audio."
+    ]
+  },
+  {
+    "h": "Calls",
+    "p": [
+      "Call audio is encrypted and goes straight between the two devices. Free Google STUN servers are used to find a path, so Google can see the IP addresses involved. If you add a TURN relay in Settings, calls can pass through that server (still encrypted).",
+      "Only the person you call can record you, and only if you reach their answering machine."
+    ]
+  },
+  {
+    "h": "Answering machine and voicemail",
+    "p": [
+      "If you do not answer within the ring time, or you decline, the app answers for you, plays your greeting and a beep, and (if enabled) records the caller. The recording is saved only on your device. You can switch the machine and recording off, change the greeting, and delete any voicemail. The app has to be running and online to answer."
+    ]
+  },
+  {
+    "h": "Messages, photos, videos and files",
+    "p": [
+      "Text messages and message details wait in Firebase, unencrypted, only until your device receives them, usually seconds. They are not end-to-end encrypted while they wait there.",
+      "A photo, video, voice message or file arrives as a blurred preview. Nothing else is transferred until you tap Download (voice messages download automatically). The file then comes straight from the sender's device, so the sender must be online at that moment. It is stored inside the app and, if 'Save downloads to my phone' is on, also saved in the 'Family Phone' folder of your Photos, Videos or Downloads so you can find it like WhatsApp media.",
+      "Deleting 'for everyone' asks the other device to remove your message; it cannot undo a download that already finished."
+    ]
+  },
+  {
+    "h": "Permissions and why",
+    "ul": [
+      "Microphone: calls, voice messages, greeting and voicemail.",
+      "Notifications and full-screen alerts: ringing and messages.",
+      "Contacts and call log: only to import them into the app. Read-only. Nothing is uploaded; the numbers you dial are looked up in the directory one at a time.",
+      "Location: only when you tap Share location, and only the current position is sent once.",
+      "Phone/default phone app: so the app can be your dialer and handle SIM calls on devices that have one.",
+      "Battery: optional exemption so the app can keep listening while the screen is off."
+    ]
+  },
+  {
+    "h": "Importing your contacts and history",
+    "p": [
+      "When this is your default phone app (or when you tap Import) the app copies the contacts and call history that this device already has into its own private storage. Contacts that sync to this device through your Google account on other phones appear automatically, because Android puts them on this device. An app cannot read another phone's call history directly. Importing does not change or delete anything in your Android contacts."
+    ]
+  },
+  {
+    "h": "Background listening and battery",
+    "p": [
+      "To ring when the screen is off the app runs a notification-backed background service. Max reliability keeps the CPU and Wi-Fi awake and uses more battery; turn it off in Default phone app & background if you prefer. Some phone makers stop background apps unless you allow unrestricted battery use."
+    ]
+  },
+  {
+    "h": "Your controls",
+    "ul": [
+      "Account > Release number & erase data removes your directory entry and everything stored on this device.",
+      "Delete any chat message, photo, voicemail or contact at any time.",
+      "Remove a permission in Android settings and that feature stops working; the rest keeps working."
+    ]
+  },
+  {
+    "h": "Good to know",
+    "ul": [
+      "Anyone who installs the app can create an account and search the directory. Only share the app with people you trust and do not put secrets in a chat.",
+      "This is a free family project provided as is, with no guarantee that calls or messages will always arrive."
+    ]
+  }
+]

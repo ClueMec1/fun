@@ -14,8 +14,20 @@
   <div class="brand"><div class="logo">☎</div><h1>Family Phone</h1><p>Free Wi-Fi calling for your family</p></div>
   <form id="signinForm" autocomplete="off">
     <label>Your name<input id="siName" maxlength="30" placeholder="e.g. Mom" required></label>
-    <label>Your 10-digit number<input id="siNumber" inputmode="numeric" maxlength="10" placeholder="5551234567" required></label>
-    <p class="hint">This is a <b>virtual</b> number that only works inside this app. It cannot place or receive carrier calls.</p>
+    <label>Pick a 10-digit number
+      <div class="inline">
+        <input id="siNumber" inputmode="numeric" maxlength="10" placeholder="e.g. 7185550142" required>
+        <button type="button" id="siRandom" class="secondary">🎲 Random</button>
+      </div>
+    </label>
+    <div class="warnbox">
+      <b>Do not use your real phone number.</b>
+      This is a made-up number that only works inside Family Phone. If you pick your real number,
+      anyone who calls it from this app reaches <u>this app</u> instead of your real phone, and the real
+      number cannot be reached through the app. Pick a number you have never used. Tap
+      🎲 Random for one that is free.
+    </div>
+    <label class="check"><input type="checkbox" id="siAgree"><span>I read <a href="#" id="siPolicy">how Family Phone works &amp; privacy</a>.</span></label>
     <p id="siError" class="error"></p>
     <button class="primary" type="submit">Get started</button>
   </form>
@@ -77,16 +89,52 @@
   <header>
     <button id="threadBack" class="icon" aria-label="Back">‹</button>
     <div class="title"><span id="threadName"></span><span id="threadDot" class="dot"></span></div>
-    <button id="threadCall" class="icon" aria-label="Call">✆</button>
+    <div class="hbtns">
+      <button id="threadMedia" class="icon" aria-label="Photos and videos">🖼</button>
+      <button id="threadCall" class="icon" aria-label="Call">✆</button>
+    </div>
   </header>
   <div id="msgs" class="msgs"></div>
+  <div id="replyBar" class="replybar hidden">
+    <div class="grow"><b id="rbName"></b><span id="rbText"></span></div>
+    <button type="button" id="rbClose" class="icon" aria-label="Cancel reply">✕</button>
+  </div>
+  <div id="emojiPanel" class="emoji-panel hidden"></div>
+  <div id="attachMenu" class="attach-menu hidden">
+    <button data-a="media"><i>🖼</i>Photo / Video</button>
+    <button data-a="file"><i>📄</i>File</button>
+    <button data-a="gif"><i>🎞</i>GIF</button>
+    <button data-a="loc"><i>📍</i>Location</button>
+  </div>
   <form id="composer" class="composer">
-    <button type="button" id="attachBtn" class="icon" aria-label="Send file">📎</button>
+    <button type="button" id="emojiBtn" class="icon" aria-label="Emoji">😊</button>
     <input id="msgInput" placeholder="Message" autocomplete="off">
-    <button class="send" type="submit" aria-label="Send">➤</button>
+    <button type="button" id="attachBtn" class="icon" aria-label="Attach">📎</button>
+    <button type="submit" id="sendBtn" class="send hidden" aria-label="Send">➤</button>
+    <button type="button" id="micBtn" class="send" aria-label="Voice message">🎤</button>
   </form>
-  <input type="file" id="filePick" class="hidden">
+  <div id="recBar" class="recbar hidden">
+    <span class="recdot">●</span><span id="recTime">0:00</span>
+    <span class="grow"></span>
+    <button type="button" id="recCancel" class="secondary">Cancel</button>
+    <button type="button" id="recSend" class="send" aria-label="Send voice message">➤</button>
+  </div>
+  <input type="file" id="pickMedia" class="hidden" accept="image/*,video/*" multiple>
+  <input type="file" id="pickFile" class="hidden" multiple>
 </section>
+
+<!-- Photo / video viewer -->
+<div id="lightbox" class="lightbox hidden">
+  <div class="lb-top">
+    <button id="lbClose" class="icon" aria-label="Close">✕</button>
+    <span id="lbTitle" class="grow"></span>
+    <button id="lbSave" class="icon" aria-label="Save to phone">⬇</button>
+    <button id="lbDel" class="icon" aria-label="Delete">🗑</button>
+  </div>
+  <div id="lbStage" class="lb-stage"></div>
+  <button id="lbPrev" class="lb-nav l" aria-label="Previous">‹</button>
+  <button id="lbNext" class="lb-nav r" aria-label="Next">›</button>
+</div>
 
 <!-- Web in-call overlay (only used when running in a plain browser; the Android app shows its native call screen) -->
 <section id="webcall" class="screen hidden">
@@ -99,11 +147,14 @@
 
 <!-- Overflow menu + sheets -->
 <div id="menu" class="menu hidden">
+  <button data-act="media">Photos &amp; videos</button>
   <button data-act="voicemail">Voicemail</button>
+  <button data-act="import">Import contacts &amp; history from this phone</button>
   <button data-act="greeting">Greeting &amp; answering machine</button>
   <button data-act="phone">Default phone app &amp; background</button>
   <button data-act="settings">Settings</button>
-  <button data-act="about">About / sign out</button>
+  <button data-act="policy">How it works &amp; privacy</button>
+  <button data-act="about">Account / sign out</button>
 </div>
 
 <div id="sheet" class="sheet hidden"><div class="sheet-body">
@@ -120,5 +171,7 @@
 <script src="js/core.js"></script>
 <script src="js/rtc.js"></script>
 <script src="js/app.js"></script>
+<script src="js/chat.js"></script>
+<script>boot().catch(function (e) { console.error(e); alert("Startup error: " + e.message); });</script>
 </body>
 </html>

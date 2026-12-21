@@ -32,7 +32,8 @@ class NativeBridge(private val ctx: Context) {
     private var ttsReady = false
     private val ttsQueue = ArrayList<() -> Unit>()
 
-    private class SaveSession(val name: String, val mime: String, val out: OutputStream, val finish: () -> Unit)
+    private class SaveSession(
+        val name: String, val mime: String, val out: OutputStream, val label: String, val finish: () -> Unit)
     private val saves = HashMap<String, SaveSession>()
 
     // ---- lifecycle / state --------------------------------------------------------------
@@ -56,6 +57,8 @@ class NativeBridge(private val ctx: Context) {
             .put("hasSim", hasSim)
             .put("fullScreenOk", Build.VERSION.SDK_INT < 34 || nm.canUseFullScreenIntent())
             .put("micGranted", ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+            .put("contactsGranted", ctx.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED)
+            .put("callLogGranted", ctx.checkSelfPermission(android.Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED)
             .toString()
     }
 
@@ -191,21 +194,41 @@ class NativeBridge(private val ctx: Context) {
         return try {
             val session: SaveSession
             if (Build.VERSION.SDK_INT >= 29) {
-                val values = ContentValues().apply {
-                    put(MediaStore.Downloads.DISPLAY_NAME, safe)
-                    put(MediaStore.Downloads.MIME_TYPE, mime.ifBlank { "application/octet-stream" })
-                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/FamilyPhone")
-                    put(MediaStore.Downloads.IS_PENDING, 1)
+                // One folder for the app, like WhatsApp: photos and videos show up in the
+                // gallery under "Family Phone"; everything else goes to Downloads/Family Phone.
+                val m = mime.lowercase()
+                val collection: Uri
+                val folder: String
+                when {
+                    m.startsWith("image/") -> {
+                        collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                        folder = Environment.DIRECTORY_PICTURES + "/Family Phone"
+                    }
+                    m.startsWith("video/") -> {
+                        collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                        folder = Environment.DIRECTORY_MOVIES + "/Family Phone"
+                    }
+                    else -> {
+                        collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+                        folder = Environment.DIRECTORY_DOWNLOADS + "/Family Phone"
+                    }
                 }
-                val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)!!
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, safe)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mime.ifBlank { "application/octet-stream" })
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val uri = ctx.contentResolver.insert(collection, values)!!
                 val out = ctx.contentResolver.openOutputStream(uri)!!
-                session = SaveSession(safe, mime, out) {
-                    val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+                session = SaveSession(safe, mime, out, "$folder/$safe") {
+                    val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
                     ctx.contentResolver.update(uri, done, null, null)
                 }
             } else {
+                // Android 8-9: no scoped storage; keep files in the app's own folder.
                 val dir = File(ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "FamilyPhone").apply { mkdirs() }
-                session = SaveSession(safe, mime, FileOutputStream(File(dir, safe))) {}
+                session = SaveSession(safe, mime, FileOutputStream(File(dir, safe)), "FamilyPhone/$safe") {}
             }
             saves[token] = session
             token
@@ -218,7 +241,106 @@ class NativeBridge(private val ctx: Context) {
 
     @JavascriptInterface fun saveEnd(token: String): String {
         val s = saves.remove(token) ?: return ""
-        return try { s.out.close(); s.finish(); if (Build.VERSION.SDK_INT >= 29) "Downloads/FamilyPhone/${s.name}" else s.name }
+        return try { s.out.close(); s.finish(); s.label }
         catch (e: Exception) { "" }
+    }
+
+    // ---- import this phone's contacts and call history ---------------------------------
+
+    private fun has(p: String) = ctx.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+
+    /** US-style normalisation: +1 (555) 123-4567 and 5551234567 become the same 10 digits. */
+    private fun normalise(raw: String): String {
+        val plus = raw.trim().startsWith("+")
+        val d = raw.filter { it.isDigit() }
+        return when {
+            d.length == 11 && d.startsWith("1") -> d.substring(1)
+            d.length == 10 -> d
+            plus -> "+$d"
+            else -> d
+        }
+    }
+
+    /** JSON array of {name, number}, or "NEED_PERMISSION" after asking Android to show the prompt. */
+    @JavascriptInterface fun importContacts(): String {
+        if (!has(android.Manifest.permission.READ_CONTACTS)) {
+            main.post { WebHost.activity?.askContactsPermission() }
+            return "NEED_PERMISSION"
+        }
+        val out = org.json.JSONArray()
+        val seen = HashSet<String>()
+        try {
+            ctx.contentResolver.query(
+                android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(
+                    android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER),
+                null, null,
+                android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " COLLATE NOCASE ASC"
+            )?.use { c ->
+                val iName = c.getColumnIndex(android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                val iNum = c.getColumnIndex(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER)
+                while (c.moveToNext() && out.length() < 5000) {
+                    val num = normalise(c.getString(iNum) ?: continue)
+                    if (num.length < 3 || !seen.add(num)) continue
+                    out.put(JSONObject().put("name", c.getString(iName) ?: num).put("number", num))
+                }
+            }
+        } catch (e: Exception) { return "[]" }
+        return out.toString()
+    }
+
+    /** JSON array of {id, number, name, type(incoming|outgoing|missed), ts, dur}. */
+    @JavascriptInterface fun importCallLog(limit: Int): String {
+        if (!has(android.Manifest.permission.READ_CALL_LOG)) {
+            main.post { WebHost.activity?.askContactsPermission() }
+            return "NEED_PERMISSION"
+        }
+        val out = org.json.JSONArray()
+        try {
+            ctx.contentResolver.query(
+                android.provider.CallLog.Calls.CONTENT_URI,
+                arrayOf(
+                    android.provider.CallLog.Calls._ID, android.provider.CallLog.Calls.NUMBER,
+                    android.provider.CallLog.Calls.CACHED_NAME, android.provider.CallLog.Calls.TYPE,
+                    android.provider.CallLog.Calls.DATE, android.provider.CallLog.Calls.DURATION),
+                null, null, android.provider.CallLog.Calls.DATE + " DESC"
+            )?.use { c ->
+                while (c.moveToNext() && out.length() < limit.coerceIn(1, 1000)) {
+                    val type = when (c.getInt(3)) {
+                        android.provider.CallLog.Calls.OUTGOING_TYPE -> "outgoing"
+                        android.provider.CallLog.Calls.INCOMING_TYPE -> "incoming"
+                        android.provider.CallLog.Calls.VOICEMAIL_TYPE -> "voicemail"
+                        else -> "missed"
+                    }
+                    val number = normalise(c.getString(1) ?: "")
+                    if (number.isBlank()) continue
+                    out.put(JSONObject()
+                        .put("id", c.getLong(0)).put("number", number)
+                        .put("name", c.getString(2) ?: "").put("type", type)
+                        .put("ts", c.getLong(4)).put("dur", c.getLong(5)))
+                }
+            }
+        } catch (e: Exception) { return "[]" }
+        return out.toString()
+    }
+
+    // ---- location sharing ----------------------------------------------------------------
+
+    @JavascriptInterface fun requestLocation() { main.post { WebHost.activity?.askLocationPermission() } }
+
+    @JavascriptInterface fun openMap(lat: Double, lng: Double, label: String) {
+        main.post {
+            try {
+                val q = Uri.encode("$lat,$lng(${label.take(40)})")
+                ctx.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse("geo:$lat,$lng?q=$q")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (e: Exception) {
+                try {
+                    ctx.startActivity(Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://www.google.com/maps/search/?api=1&query=$lat,$lng")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch (e2: Exception) { }
+            }
+        }
     }
 }

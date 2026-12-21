@@ -19,7 +19,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var container: FrameLayout
 
     private val permLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            // Tell the web UI so it can retry whatever needed the permission (import, location…).
+            WebHost.emit("perm")
+        }
 
     private val roleLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -89,6 +92,16 @@ class MainActivity : AppCompatActivity() {
 
     fun askCallPermission() {
         if (!has(Manifest.permission.CALL_PHONE)) permLauncher.launch(arrayOf(Manifest.permission.CALL_PHONE))
+    }
+
+    fun askContactsPermission() {
+        val need = listOf(Manifest.permission.READ_CONTACTS, Manifest.permission.READ_CALL_LOG).filter { !has(it) }
+        if (need.isNotEmpty()) permLauncher.launch(need.toTypedArray()) else WebHost.emit("perm")
+    }
+
+    fun askLocationPermission() {
+        val need = listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION).filter { !has(it) }
+        if (need.isNotEmpty()) permLauncher.launch(need.toTypedArray()) else WebHost.emit("perm")
     }
 
     private fun has(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED

@@ -62,7 +62,6 @@ const App = {
   async loadContacts() {
     this.contacts = {};
     (await DB.all('contacts')).forEach(c => { this.contacts[c.number] = c; });
-    this.track(Object.keys(this.contacts));
   },
 };
 
@@ -107,16 +106,37 @@ $('#signinForm').addEventListener('submit', async ev => {
   const err = $('#siError'); err.textContent = '';
   if (!name) return (err.textContent = 'Please enter your name.');
   if (!/^\d{10}$/.test(number)) return (err.textContent = 'Your number must be exactly 10 digits.');
+  if (!$('#siAgree').checked) return (err.textContent = 'Please tick the box to confirm you read how Family Phone works.');
   const btn = ev.submitter; btn.disabled = true;
   try {
     await Core.claim(name, number);
     Core.start();
+    Settings.v.policyAccepted = true; await Settings.save();
     $('#signin').classList.add('hidden');
     enterApp();
   } catch (e) {
     err.textContent = e.message === 'TAKEN' ? `${Util.fmt(number)} is already taken. Please choose a different number.` : e.message;
   } finally { btn.disabled = false; }
 });
+
+/* a random number that nobody has claimed yet */
+$('#siRandom').addEventListener('click', async ev => {
+  const btn = ev.currentTarget, err = $('#siError'); err.textContent = '';
+  btn.disabled = true;
+  try {
+    let n = '';
+    let online = true;
+    try { await Core.signIn(); } catch (e) { online = false; }
+    for (let i = 0; i < 10; i++) {
+      n = String(2 + Math.floor(Math.random() * 8));
+      for (let k = 0; k < 9; k++) n += Math.floor(Math.random() * 10);
+      if (!online) break;
+      try { if (!(await Core.lookup(n))) break; } catch (e) { break; }
+    }
+    $('#siNumber').value = n;
+  } finally { btn.disabled = false; }
+});
+$('#siPolicy').addEventListener('click', e => { e.preventDefault(); openPolicySheet(); });
 
 function enterApp() {
   $('#signin').classList.add('hidden'); $('#app').classList.remove('hidden');
@@ -161,6 +181,19 @@ function renderDial() {
   const c = App.contacts[d];
   $('#dialHint').textContent = c ? c.name : '';
   $('#delBtn').style.visibility = d ? 'visible' : 'hidden';
+  clearTimeout(renderDial.t);
+  if (/^\d{10}$/.test(d) && Core.me && Core.db) {
+    renderDial.t = setTimeout(async () => {
+      try {
+        const u = await Core.lookup(d);
+        if (App.dial !== d) return;
+        const sim = Native.info().hasSim;
+        $('#dialHint').textContent = u
+          ? `${c ? c.name + ' · ' : ''}Family Phone: ${u.name} · ${u.online ? 'online' : 'offline'}`
+          : (c ? c.name + ' · ' : '') + (sim ? 'Not a Family Phone number · will use SIM' : 'Not a Family Phone number');
+      } catch (e) { /* offline: keep the plain hint */ }
+    }, 400);
+  }
 }
 $('#delBtn').addEventListener('click', () => { App.dial = App.dial.slice(0, -1); renderDial(); });
 $('#delBtn').addEventListener('contextmenu', e => { e.preventDefault(); App.dial = ''; renderDial(); });
@@ -272,11 +305,18 @@ async function renderContacts() {
     } catch (e) { list.replaceChildren(el('div', { class: 'empty', text: 'Search failed: ' + e.message })); }
     return;
   }
-  const rows = Object.values(App.contacts).filter(c => !q || c.name.toLowerCase().includes(q) || c.number.includes(q))
+  const all = Object.values(App.contacts).filter(c => !q || c.name.toLowerCase().includes(q) || c.number.includes(q))
     .sort((a, b) => a.name.localeCompare(b.name));
-  if (!rows.length) return list.append(el('div', { class: 'empty', text: 'No contacts yet. Tap ＋ or use Discover.' }));
+  if (!all.length) {
+    const box = el('div', { class: 'empty' }, el('p', { text: q ? 'No matches.' : 'No contacts yet. Tap ＋, use Discover, or import the contacts already on this phone.' }));
+    if (!q && Native.isNative) box.append(el('button', { class: 'primary', onclick: () => importFromPhone(true) }, 'Import from this phone'));
+    return list.append(box);
+  }
+  const rows = all.slice(0, 300);
+  App.track(rows.map(c => c.number).filter(n => /^\d{10}$/.test(n)).slice(0, 60));
+  if (all.length > rows.length) list.append(el('p', { class: 'hint', style: 'padding:4px 20px', text: `Showing ${rows.length} of ${all.length}. Search to narrow down.` }));
   rows.forEach(c => list.append(el('div', { class: 'row-item', onclick: () => openContactActions(c) },
-    App.avatar(c.name, c.number),
+    App.avatar(c.name, /^\d{10}$/.test(c.number) ? c.number : null),
     el('div', { class: 'grow' }, el('b', { text: c.name }), el('span', { text: Util.fmt(c.number) })),
     el('button', { class: 'act', 'aria-label': 'Call', onclick: e => { e.stopPropagation(); placeCall(c.number, c.name); } }, '✆'))));
 }
@@ -304,119 +344,30 @@ function openContactActions(c) {
   openSheet(c.name, el('div', { class: 'stack' },
     el('p', { text: Util.fmt(c.number) }),
     el('button', { class: 'primary', onclick: () => { closeSheet(); placeCall(c.number, c.name); } }, 'Call'),
-    el('button', { class: 'secondary', onclick: () => { closeSheet(); openThread(c.number); } }, 'Message'),
+    /^\d{10}$/.test(c.number) ? el('button', { class: 'secondary', onclick: () => { closeSheet(); openThread(c.number); } }, 'Message') : null,
     el('button', { class: 'danger', onclick: async () => { await DB.del('contacts', c.number); delete App.contacts[c.number]; closeSheet(); renderContacts(); } }, 'Delete contact')));
 }
 
-/* ------------------------------------------------------------------ chat */
-Bus.onAsync('mail', async (key, m) => {
-  await DB.put('messages', { id: key, peer: m.from, dir: 'in', ts: Date.now(), kind: 'text', body: String(m.body || '').slice(0, 2000), status: 'done' });
-  if (!App.contacts[m.from] && m.fromName) App.unknownNames[m.from] = m.fromName;
-  const visible = App.thread === m.from && document.visibilityState === 'visible';
-  if (!visible) Native.call('notify', (App.contacts[m.from] || {}).name || m.fromName || Util.fmt(m.from), String(m.body || '').slice(0, 120));
-  if (App.thread === m.from) { renderThreadMsgs(); markRead(m.from); }
-  if (App.tab === 'chat') renderChatList();
-  refreshBadges();
-});
-App.unknownNames = {};
-Bus.on('messages', peer => { if (App.thread === peer) renderThreadMsgs(); if (App.tab === 'chat') renderChatList(); refreshBadges(); });
-Bus.on('progress', (id, frac) => {
-  const b = document.querySelector(`[data-prog="${id}"]`); if (b) b.style.width = Math.round(frac * 100) + '%';
-});
-
-async function unreadTotal() {
-  const all = await DB.all('messages'); let n = 0;
-  all.forEach(m => { if (m.dir === 'in' && m.ts > (App.lastRead[m.peer] || 0)) n++; });
-  return n;
-}
-async function markRead(peer) { App.lastRead[peer] = Date.now(); await DB.kvSet('lastRead', App.lastRead); refreshBadges(); }
-
-async function renderChatList() {
-  const list = $('#chatList'); list.replaceChildren();
-  const all = await DB.all('messages'), by = {};
-  all.forEach(m => { if (!by[m.peer] || m.ts > by[m.peer].ts) by[m.peer] = m; });
-  Object.keys(App.contacts).forEach(n => { if (!by[n]) by[n] = null; });
-  const rows = Object.entries(by).sort((a, b) => ((b[1] && b[1].ts) || 0) - ((a[1] && a[1].ts) || 0));
-  if (!rows.length) return list.append(el('div', { class: 'empty', text: 'No conversations yet. Add a contact to start chatting.' }));
-  rows.forEach(([peer, last]) => {
-    const name = App.contacts[peer] ? App.contacts[peer].name : (App.unknownNames[peer] || Util.fmt(peer));
-    const unread = last && last.dir === 'in' && last.ts > (App.lastRead[peer] || 0);
-    const preview = last ? (last.kind === 'file' ? '📎 ' + last.file.name : last.body) : 'Say hello';
-    list.append(el('div', { class: 'row-item', onclick: () => openThread(peer) },
-      App.avatar(name, peer),
-      el('div', { class: 'grow' }, el('b', { text: (unread ? '● ' : '') + name }), el('span', { text: (last && last.dir === 'out' ? 'You: ' : '') + preview })),
-      last ? el('span', { class: 'hint', text: fmtTime(last.ts) }) : null));
-  });
-}
-
-function openThread(peer) {
-  App.thread = peer;
-  $('#threadName').textContent = App.nameOf(peer);
-  const d = $('#threadDot'); d.dataset.dot = peer; d.classList.toggle('on', !!App.presence[peer]);
-  App.track([peer]);
-  $('#thread').classList.remove('hidden');
-  renderThreadMsgs(); markRead(peer);
-}
-$('#threadBack').addEventListener('click', () => { App.thread = null; $('#thread').classList.add('hidden'); if (App.tab === 'chat') renderChatList(); });
-$('#threadCall').addEventListener('click', () => placeCall(App.thread, App.nameOf(App.thread)));
-
-async function renderThreadMsgs() {
-  const box = $('#msgs'), peer = App.thread; if (!peer) return;
-  const msgs = (await DB.byPeer(peer)).sort((a, b) => a.ts - b.ts);
-  if (App.thread !== peer) return;
-  const stick = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
-  box.replaceChildren();
-  if (!App.contacts[peer]) {
-    box.append(el('button', { class: 'secondary', onclick: () => openContactSheet({ number: peer, name: App.unknownNames[peer] || '' }) }, 'Add ' + Util.fmt(peer) + ' to contacts'));
-  }
-  msgs.forEach(m => {
-    const b = el('div', { class: 'bubble ' + m.dir });
-    if (m.kind === 'file') {
-      b.append(el('b', { text: '📎 ' + m.file.name }), el('small', { text: fmtSize(m.file.size) }));
-      if (m.status === 'sending' || m.status === 'receiving') b.append(el('div', { class: 'bar' }, el('i', { 'data-prog': m.id })));
-      if (m.status === 'failed') b.append(el('small', { text: '⚠ ' + (m.error || 'failed') }));
-      if (m.blob && m.status !== 'sending') b.append(el('button', { class: 'filebtn', onclick: () => saveBlob(m.blob, m.file.name, m.file.mime) }, 'Save to device'));
-    } else b.append(document.createTextNode(m.body));
-    b.append(el('small', { text: fmtTime(m.ts) + (m.dir === 'out' ? (m.status === 'failed' ? ' · failed' : m.status === 'sending' ? ' · sending' : '') : '') }));
-    box.append(b);
-  });
-  if (stick) box.scrollTop = box.scrollHeight;
-}
-
-$('#composer').addEventListener('submit', async ev => {
-  ev.preventDefault();
-  const input = $('#msgInput'), body = input.value.trim(), peer = App.thread;
-  if (!body || !peer) return;
-  input.value = '';
-  const id = uid();
-  await DB.put('messages', { id, peer, dir: 'out', ts: Date.now(), kind: 'text', body, status: 'sending' });
-  renderThreadMsgs();
-  try { await Core.sendMail(peer, body); const m = await DB.get('messages', id); m.status = 'sent'; await DB.put('messages', m); }
-  catch (e) { const m = await DB.get('messages', id); m.status = 'failed'; await DB.put('messages', m); App.toast('Could not send: ' + e.message); }
-  renderThreadMsgs();
-});
-$('#attachBtn').addEventListener('click', () => $('#filePick').click());
-$('#filePick').addEventListener('change', async ev => {
-  const f = ev.target.files[0]; ev.target.value = '';
-  if (!f || !App.thread) return;
-  try { await Files.send(App.thread, f); } catch (e) { App.toast(e.message); }
-});
-
-/* save a Blob to the phone's Downloads (native) or trigger a browser download */
-async function saveBlob(blob, name, mime) {
+/* Save a Blob to the phone: photos/videos -> Pictures|Movies/Family Phone, everything else ->
+   Downloads/Family Phone (native). In a plain browser it triggers a normal download.
+   Returns the saved path (or '' on failure). quiet=true skips toasts and the browser download. */
+async function saveBlob(blob, name, mime, quiet) {
   if (!Native.isNative) {
-    const a = el('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); a.remove(); return;
+    if (quiet) return '';
+    const a = el('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); a.remove();
+    return 'Downloads/' + name;
   }
   const tok = Native.call('saveBegin', name, mime || blob.type || 'application/octet-stream');
-  if (!tok) return App.toast('Could not create the file');
+  if (!tok) { if (!quiet) App.toast('Could not create the file'); return ''; }
   const CH = 512 * 1024;
   for (let off = 0; off < blob.size; off += CH) {
     const buf = new Uint8Array(await blob.slice(off, off + CH).arrayBuffer());
     let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
-    if (!Native.call('saveChunk', tok, btoa(bin))) return App.toast('Save failed');
+    if (!Native.call('saveChunk', tok, btoa(bin))) { if (!quiet) App.toast('Save failed'); return ''; }
   }
-  const where = Native.call('saveEnd', tok);
-  App.toast(where ? 'Saved to ' + where : 'Save failed');
+  const where = Native.call('saveEnd', tok) || '';
+  if (!quiet) App.toast(where ? 'Saved to ' + where : 'Save failed');
+  return where;
 }
 
 /* ------------------------------------------------------------------ sheets + menu */
@@ -433,7 +384,7 @@ $('#menuBtn').addEventListener('click', e => { e.stopPropagation(); $('#menu').c
 document.addEventListener('click', () => $('#menu').classList.add('hidden'));
 $$('#menu button').forEach(b => b.addEventListener('click', () => {
   $('#menu').classList.add('hidden');
-  ({ voicemail: () => { setTab('recents'); $$('#recentFilter .chip')[2].click(); }, greeting: openGreetingSheet, phone: openPhoneSheet, settings: openSettingsSheet, about: openAboutSheet })[b.dataset.act]();
+  ({ media: () => openGallery(null), voicemail: () => { setTab('recents'); $$('#recentFilter .chip')[2].click(); }, import: () => importFromPhone(true), greeting: openGreetingSheet, phone: openPhoneSheet, settings: openSettingsSheet, policy: openPolicySheet, about: openAboutSheet })[b.dataset.act]();
 }));
 
 function toggle(label, checked, onchange) {
@@ -522,23 +473,101 @@ function openPhoneSheet() {
     el('p', { text: 'Wi-Fi calls to family numbers ring on a native call screen. Carrier (SIM) calls only work on phones with a SIM; this app cannot place carrier calls on a Wi-Fi-only device. On some phones (Xiaomi, Huawei, Samsung "sleeping apps") you must also turn off battery restrictions for this app, or Android may stop it after a while.' }));
   openSheet('Default phone app & background', box);
 }
-Bus.on('dialer-role', () => { if (!$('#sheet').classList.contains('hidden')) openPhoneSheet(); });
-Bus.on('resume', () => { if (App.tab === 'recents') renderRecents(); refreshBadges(); });
+Bus.on('dialer-role', () => {
+  if (!$('#sheet').classList.contains('hidden')) openPhoneSheet();
+  // Just became the default phone app: offer to bring this phone's contacts and call history along.
+  if (Native.isNative && Native.info().isDefaultDialer && !Settings.v.lastSync) {
+    setTimeout(() => {
+      if (confirm('Import the contacts and call history already on this phone into Family Phone? They stay on this device.')) importFromPhone(true);
+      else { Settings.v.lastSync = 1; Settings.save(); }
+    }, 400);
+  }
+});
+Bus.on('resume', () => {
+  if (App.tab === 'recents') renderRecents();
+  refreshBadges();
+  const i = Native.isNative ? Native.info() : {};
+  if (Settings.v.autoSync && i.isDefaultDialer && i.contactsGranted && Date.now() - (Settings.v.lastSync || 0) > 15 * 60000) importFromPhone(false);
+});
+Bus.on('perm', () => {
+  if (App.pendingImport !== undefined && App.pendingImport !== null) { const m = App.pendingImport; App.pendingImport = null; importFromPhone(m, true); }
+});
+
+/* ---- import this phone's contacts + call history (read-only copy into the app's own storage) */
+async function importFromPhone(manual, isRetry) {
+  if (!Native.isNative) return manual && App.toast('Import works in the Android app.');
+  if (importFromPhone.busy) return;
+  const raw = Native.call('importContacts');
+  if (raw === 'NEED_PERMISSION') {
+    if (isRetry) {
+      App.toast('Contacts access was not allowed. You can turn it on in Android settings.');
+      if (confirm('Open Android settings to allow Contacts and Call log?')) Native.call('openAppSettings');
+    } else App.pendingImport = !!manual; // Android shows its prompt; the 'perm' event brings us back
+    return;
+  }
+  importFromPhone.busy = true;
+  try {
+    const fresh = [];
+    for (const p of JSON.parse(raw || '[]')) {
+      if (!App.contacts[p.number]) { const c = { number: p.number, name: String(p.name || p.number).slice(0, 60) }; App.contacts[p.number] = c; fresh.push(c); }
+    }
+    if (fresh.length) await DB.putMany('contacts', fresh);
+
+    let calls = 0;
+    const log = Native.call('importCallLog', 500);
+    if (log && log !== 'NEED_PERMISSION') {
+      const have = new Set((await DB.all('recents')).map(r => r.id));
+      const rows = [];
+      for (const r of JSON.parse(log)) {
+        const id = 'cl-' + r.id;
+        if (!have.has(id)) rows.push({ id, number: r.number, name: r.name || '', type: r.type, ts: r.ts, dur: r.dur || 0, imported: true });
+      }
+      if (rows.length) await DB.putMany('recents', rows);
+      calls = rows.length;
+    }
+    Settings.v.lastSync = Date.now(); await Settings.save();
+    if (manual || fresh.length || calls) App.toast(`Imported ${fresh.length} contact${fresh.length === 1 ? '' : 's'} and ${calls} call${calls === 1 ? '' : 's'}`);
+    Bus.emit('recents');
+    if (App.tab === 'contacts') renderContacts();
+  } catch (e) { console.warn('import', e); if (manual) App.toast('Import failed: ' + e.message); }
+  finally { importFromPhone.busy = false; }
+}
+
+/* ---- how it works & privacy (text lives in assets/policy.json, same text as POLICY.md) */
+async function openPolicySheet() {
+  const box = el('div', { class: 'policy' });
+  try {
+    const sections = await (await fetch('policy.json')).json();
+    sections.forEach(sec => {
+      box.append(el('h3', { text: sec.h }));
+      if (sec.sos) box.append(el('div', { class: 'sos', text: sec.sos }));
+      (sec.p || []).forEach(t => box.append(el('p', { text: t })));
+      if (sec.ul) box.append(el('ul', {}, sec.ul.map(t => el('li', { text: t }))));
+    });
+  } catch (e) { box.append(el('p', { text: 'Could not load the policy text.' })); }
+  openSheet('How it works & privacy', box);
+}
 
 /* ---- settings + about */
 function openSettingsSheet() {
   const s = Settings.v;
   const vm = el('select', {}, ...[30, 60, 90, 120, 180].map(x => el('option', { value: x, text: `Voicemail up to ${x} seconds` })));
   vm.value = String(s.vmMaxSeconds);
+  const gk = el('input', { placeholder: 'GIPHY API key (optional)', value: s.giphyKey });
   const url = el('input', { placeholder: 'turn:turn.example.com:3478', value: s.turnUrl });
   const usr = el('input', { placeholder: 'TURN username', value: s.turnUser });
   const crd = el('input', { placeholder: 'TURN password', type: 'password', value: s.turnCred });
   openSheet('Settings', el('div', { class: 'stack' }, vm,
+    toggle('Save downloaded photos & videos to my phone (Family Phone folder)', s.autoSaveMedia, async v => { s.autoSaveMedia = v; await Settings.save(); }),
+    toggle('Download voice messages automatically', s.autoVoice, async v => { s.autoVoice = v; await Settings.save(); }),
+    toggle('Keep contacts & call history in sync with this phone', s.autoSync, async v => { s.autoSync = v; await Settings.save(); }),
+    el('h3', { text: 'GIF search' }),
+    el('p', { text: 'Free key from developers.giphy.com. Stored on this phone only.' }), gk,
     el('h3', { text: 'Optional TURN relay' }),
     el('p', { text: 'Calls use free Google STUN servers. If calls fail between two different networks (strict NAT / mobile hotspots) add a TURN server you control. Stored on this phone only.' }),
     url, usr, crd,
     el('button', { class: 'primary', onclick: async () => {
-      s.vmMaxSeconds = +vm.value; s.turnUrl = url.value.trim(); s.turnUser = usr.value.trim(); s.turnCred = crd.value;
+      s.vmMaxSeconds = +vm.value; s.giphyKey = gk.value.trim(); s.turnUrl = url.value.trim(); s.turnUser = usr.value.trim(); s.turnCred = crd.value;
       await Settings.save(); closeSheet(); App.toast('Saved');
     } }, 'Save')));
 }
@@ -579,5 +608,3 @@ $('#wcDecline').addEventListener('click', () => {
   if (c.state === 'ringing') Calls.decline(c); else if (c.state === 'machine') Calls.finishMachine(c, false); else Calls.end(c, 'local');
 });
 
-/* ------------------------------------------------------------------ go */
-boot().catch(e => { console.error(e); alert('Startup error: ' + e.message); });

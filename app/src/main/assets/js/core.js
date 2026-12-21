@@ -150,8 +150,11 @@ const Core = {
 
   // ---- sending -------------------------------------------------------------------------
 
-  sendMail(to, body) {
-    return this.db.ref('mailbox/' + to).push({ from: this.me.number, fromName: this.me.name, ts: this.TS, body });
+  /** kind: text | media | loc | react | ack | del.  meta: small JSON object (previews, ids, coordinates). */
+  sendMail(to, body, kind, meta) {
+    const m = { from: this.me.number, fromName: this.me.name, ts: this.TS, body: body || '', kind: kind || 'text' };
+    if (meta) m.meta = JSON.stringify(meta);
+    return this.db.ref('mailbox/' + to).push(m);
   },
 
   signal(to, payload) {
